@@ -119,7 +119,8 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           packages: "platforms;android-35 build-tools;35.0.0 ndk;27.2.12479018"
-      - run: npm install -g @tauri-apps/cli@2
+      # One exact version here and in release.yml and desktop-linux.yml: 2.13 fails in the Gradle step, as it takes its own path for a subcommand.
+      - run: npm install -g @tauri-apps/cli@2.12.6
       - name: Build the APK
         env:
           ROOT: ${{ github.workspace }}
