@@ -736,8 +736,11 @@ async fn idle_clients_cannot_hold_every_login_and_a_silent_one_is_closed_at_the_
 	let from = Some(net.own);
 	let mut held = Vec::new();
 	for _ in 0..8 {held.push(dial(net.socks, from).await)}
-	let mut ninth = dial(net.socks, from).await;
-	assert!(timeout(Duration::from_secs(2), ninth.read(&mut [0u8; 1])).await.unwrap().map_or(true, |n| n == 0), "a ninth login of one source was held");
+	// The node can close the ninth before `connect` has returned, which macOS reports as an error of `connect` itself.
+	let ninth = tokio::net::TcpSocket::new_v4().unwrap();
+	ninth.bind(SocketAddr::new(net.own, 0)).unwrap();
+	let ninth = async {ninth.connect(net.socks).await?.read(&mut [0u8; 1]).await};
+	assert!(timeout(Duration::from_secs(2), ninth).await.unwrap().map_or(true, |n| n == 0), "a ninth login of one source was held");
 	assert_eq!(net.node.totals("s").refused_busy, 1);
 	assert!(socks_login(net.socks, "alice", ALICE).await.is_ok(), "a loopback peer was held to what the other source held");
 	let started = tokio::time::Instant::now();
