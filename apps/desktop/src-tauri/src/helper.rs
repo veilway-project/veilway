@@ -4,7 +4,7 @@
 //!
 //! **The channel.** A unix socket in a folder only root can write (`/run/veilway-desktop`, `/var/run/veilway-desktop` on macOS), or a named pipe with an access list for the user's SID on Windows (`ipc.rs`); one JSON object per line (`proto.rs`). The socket belongs to the user who raised the helper (polkit's `PKEXEC_UID`, the uid the window names on macOS), is mode 600, and every peer is checked for that uid. Behind that, a mutual proof: the window writes a fresh token (32 random bytes in hex) to its own folder before each helper start, and the two sides prove they hold it with HMAC-SHA256 over each other's nonces, so the token is never sent and a process that only listens where the helper should learns nothing and is not believed. The one thing root reads from the user's side is that token file, through `openat` from a folder opened once with `O_DIRECTORY|O_NOFOLLOW` and owned by that user, as a regular file of theirs; the helper writes nothing there. Requests are read one at a time per connection, longer than the limits is an error, and a window that stops reading (256 lines queued) is dropped. Any process of the same user can still read the token and so drive the helper; it cannot make it do more than the protocol allows (connect a held subscription, disconnect, import with the user's answers). That is the same trust as the user's own `sudo veilway connect`, and it is written down as a limit, not hidden. What the helper logs to the window is only what the veilway crates log at INFO and above, without path, file, key or secret fields. The helper never decodes a picture: a logo goes to the window as raw bytes within a size cap, and the window checks it.
 //!
-//! **Lifetime and the kill switch.** Closing the window or killing the app leaves the helper and a running tunnel as they are (the tray keeps the tunnel up, and a crashed window must not drop the kill switch). The helper exits on `Quit`, or when no window has been connected for two minutes and no tunnel runs. A connection that ends on its own keeps the kill switch in force exactly like the platform layer says (`Ended { kept: true }`), and only `Disconnect` (the platform's `cleanup`) lifts it. The helper adds no teardown of its own to any other path.
+//! **Lifetime and the kill switch.** Closing the window or killing the app leaves the helper and a running tunnel as they are (the tray keeps the tunnel up, and a crashed window must not drop the kill switch). The helper exits on `Quit` once what a connection made is gone (a `Quit` that could not remove it is answered with the reason, and the helper stays), or when no window has been connected for two minutes and no tunnel runs. A connection that ends on its own keeps the kill switch in force exactly like the platform layer says (`Ended { kept: true }`), and only `Disconnect` (the platform's `cleanup`) lifts it. The helper adds no teardown of its own to any other path.
 //!
 //! **Per OS.** Linux: root through polkit; the executable and every folder above it have to be root's and closed to others in a release build, or the helper refuses (whoever could replace the file would be root). macOS: root through the administrator prompt; the program is the one in the app bundle, which a drag install leaves writable by the installing user, so a signed LaunchDaemon (`SMAppService`) that checks the signature of its client is the proper form and is open. Windows: an elevated process; `check_install_dir` of the platform layer refuses a folder others can write, and `wintun.dll` has to sit next to the executable (`tauri.windows.conf.json`). A tunnel that is up while the window is away is why Windows NCSI (lesson 3) and the name rules (lesson 6) stay the platform layer's business: nothing here changes them.
 use crate::bundle;
@@ -367,9 +367,9 @@ impl Core {
 				to_value(json!({"connected": running, "status": self.last.lock().unwrap().clone(), "kill_switch_kept": !running && platform::firewall::present() == Some(true)}))
 			}
 			Call::Quit => {
-				// A kill switch left by a connection that ended on its own is lifted too: quitting the app is the user saying they are done.
-				if self.running.lock().unwrap().is_some() || platform::firewall::present() == Some(true) {let _ = self.disconnect().await;}
-				self.quit.notify_one();
+				if self.running.lock().unwrap().is_some() {self.disconnect().await.map_err(|error| format!("{error:#}"))?}
+				// A kill switch left by a connection that ended on its own, or by a stop that could not remove it, is lifted too: quitting the app is the user saying they are done.
+				if platform::firewall::present() == Some(true) {self.disconnect().await.map_err(|error| format!("{error:#}"))?}
 				Ok(Value::Null)
 			}
 		}
@@ -612,14 +612,26 @@ impl Core {
 			tokio::time::timeout(STOP_WAIT, done.wait_for(|finished| *finished)).await.context("The connection did not stop in time.")??;
 			return Ok(());
 		}
-		let options = platform::Options::default();
-		let _ = state::terminate(&options.run_dir, Duration::from_secs(20)).await;
-		let lock = state::lock(&options.run_dir).await?;
-		platform::cleanup(&options, &lock)?;
+		lift().await?;
 		*self.last.lock().unwrap() = None;
 		self.send(Out::Ended {error: None, kept: false});
 		Ok(())
 	}
+}
+
+/// Stops a client that runs, also one of another process, and removes whatever a connection left in force.
+async fn lift() -> anyhow::Result<()> {
+	let options = platform::Options::default();
+	let _ = state::terminate(&options.run_dir, Duration::from_secs(20)).await;
+	let lock = state::lock(&options.run_dir).await?;
+	platform::cleanup(&options, &lock).map(drop)
+}
+
+/// The entry of `--cleanup`, which the uninstaller runs before it deletes the program: the filters of the kill switch outlive the program and a restart, and nothing else on the device would take them out. Returns the process's exit code.
+#[cfg(windows)]
+pub fn cleanup() -> i32 {
+	let lifted = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(anyhow::Error::from).and_then(|runtime| runtime.block_on(lift()));
+	if lifted.is_ok() {0} else {2}
 }
 
 /// The folder for the vault and the memory of the client, root's (or the administrators') and checked the way the command line client checks it.
@@ -712,18 +724,23 @@ async fn client(core: Arc<Core>, conn: Conn, token: Arc<String>) {
 			}
 		}
 	});
+	let mut quit = false;
 	// One request at a time per connection: the next line is not read before the answer to this one is queued.
-	loop {
+	while !quit {
 		let line = tokio::select! {line = read_line(&mut read, REQUEST_MAX) => line, () = kick.notified() => break};
 		let Ok(Some(line)) = line else {break};
 		let Ok(frame) = serde_json::from_str::<Frame>(&line) else {break};
+		let asked = matches!(frame.call, Call::Quit);
 		let reply = match core.call(frame.call).await {Ok(value) => Out::Reply {id: frame.id, ok: Some(value), error: None}, Err(error) => Out::Reply {id: frame.id, ok: None, error: Some(error)}};
+		quit = asked && matches!(reply, Out::Reply {error: None, ..});
 		if out.try_send(reply).is_err() {break}
 	}
 	pusher.abort();
 	drop(out);
 	// What is queued is still written, so that the answer to a Quit reaches the window.
 	let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
+	// Only now: the process ends with the server, and an answer that was not written yet would end with it.
+	if quit {core.quit.notify_one()}
 	core.clients.fetch_sub(1, Ordering::SeqCst);
 }
 
@@ -966,6 +983,16 @@ mod tests {
 		let (hello, got_proof) = fake.await.unwrap();
 		assert!(!hello.contains(&token()) && !got_proof);
 		let _ = std::fs::remove_dir_all(&dir);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn a_quit_that_cannot_stop_the_connection_says_so_and_the_helper_stays() {
+		let (core, _socket, task) = start("quit-stuck", euid()).await.unwrap();
+		let (answers, _replies) = mpsc::unbounded_channel();
+		let (_done_tx, done) = watch::channel(false);
+		*core.running.lock().unwrap() = Some(Running {subscription: "s".into(), stop: Arc::new(Notify::new()), answers, done});
+		assert_eq!(core.call(Call::Quit).await.unwrap_err(), "The connection did not stop in time.: deadline has elapsed");
+		assert!(!task.is_finished(), "the helper is still there to try again");
 	}
 
 	#[tokio::test]

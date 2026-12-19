@@ -8,7 +8,7 @@ import {Library} from "./library.tsx";
 import {en, type DesktopKey} from "./locales/en.ts";
 import {fa} from "./locales/fa.ts";
 import {SettingsPage} from "./settings.tsx";
-import {asksPrivate, call, offersXray, on, type BundleReview, type Ended, type Progress, type Running, type Settings, type Subscription, type UpdateInfo, type XrayInstallPush, type XrayState} from "./tauri.ts";
+import {asksPrivate, call, offersXray, on, type BundleReview, type Ended, type Progress, type Quitting, type Running, type Settings, type Subscription, type UpdateInfo, type XrayInstallPush, type XrayState} from "./tauri.ts";
 import {UsagePage} from "./usage.tsx";
 
 const PACKS = {en, fa};
@@ -44,6 +44,7 @@ function Root({prefs, onPrefs, settings, onSettings}: {prefs: Prefs, onPrefs: (n
 	const [tab, setTab] = useState("home"), [adding, setAdding] = useState(false), [library, setLibrary] = useState<Subscription[] | null>(null), [libraryError, setLibraryError] = useState<string | null>(null), [privateAsk, setPrivateAsk] = useState<{id: string, addresses: string[]} | null>(null), [bundle, setBundle] = useState<BundleReview | null>(null);
 	const [running, setRunning] = useState<Running>(IDLE), [busy, setBusy] = useState(false), [ended, setEnded] = useState<Ended | null>(null), [question, setQuestion] = useState<string | null>(null), [points, setPoints] = useState<TrafficPoint[]>([]), [logs, setLogs] = useState<string[]>([]);
 	const [update, setUpdate] = useState<UpdateInfo | null>(null), [progress, setProgress] = useState<Progress | null>(null), [xrayOffer, setXrayOffer] = useState<XrayState | null>(null), [installing, setInstalling] = useState(false), [downloaded, setDownloaded] = useState(0);
+	const [quitting, setQuitting] = useState<Quitting | null>(null);
 	const last = useRef<{at: number, sent: number, received: number} | null>(null), installed = useRef<(push: XrayInstallPush) => void>(() => {});
 	const loadLibrary = () => { setLibraryError(null); call("library", {languages: locale === "fa" ? ["fa", "en"] : ["en"]}).then(setLibrary, setLibraryError); };
 	useEffect(loadLibrary, [locale]);
@@ -56,7 +57,7 @@ function Root({prefs, onPrefs, settings, onSettings}: {prefs: Prefs, onPrefs: (n
 			setQuestion(null);
 			setEnded(done.error || done.kept ? done : null);
 			setPoints([]);
-		}), on("log", line => setLogs(list => [...list.slice(-199), line])), on("update-progress", setProgress), on("xray-install", push => installed.current(push))];
+		}), on("quitting", setQuitting), on("log", line => setLogs(list => [...list.slice(-199), line])), on("update-progress", setProgress), on("xray-install", push => installed.current(push))];
 		return () => offs.forEach(off => off.then(stop => stop()));
 	}, []);
 	// At start, every six hours, and when the tunnel comes up or goes down, since a check made while the kill switch held could not reach the release.
@@ -134,6 +135,9 @@ function Root({prefs, onPrefs, settings, onSettings}: {prefs: Prefs, onPrefs: (n
 		<Dialog open={xrayOffer !== null} onOpenChange={open => { if (!open && !installing) setXrayOffer(null); }} title={t("xray.offer.title")} description={t("xray.offer.body", {release: `\u2066${xrayOffer?.release ?? ""}\u2069`, size: bytes(xrayOffer?.size ?? 0).text})} footer={<><Button disabled={installing} onClick={() => setXrayOffer(null)}>{t("common.cancel")}</Button><Button variant="primary" disabled={installing} onClick={installXray}>{t(installing ? "xray.offer.installing" : "xray.offer.yes")}</Button></>}>
 			{MAC && <p className="vw-muted vw-small">{t("xray.offer.untested")}</p>}
 			{installing && <p className="vw-muted vw-small" role="status">{t("xray.offer.progress", {size: bytes(downloaded).text})}</p>}
+		</Dialog>
+		<Dialog open={quitting !== null} onOpenChange={open => { if (!open && quitting?.error) setQuitting(null); }} title={t(quitting?.error ? "quit.failed.title" : "quit.busy.title")} description={t(quitting?.error ? "quit.failed.body" : "quit.busy.body")} footer={quitting?.error && <><Button onClick={() => call("quit_app", {force: true})}>{t("quit.anyway")}</Button><Button variant="primary" onClick={() => { setQuitting({error: null}); call("quit_app", {force: false}); }}>{t("action.retry")}</Button></>}>
+			{quitting?.error && <p className="vw-muted vw-small" dir="ltr">{quitting.error}</p>}
 		</Dialog>
 		<ConfirmDialog open={privateAsk !== null} onOpenChange={open => { if (!open) setPrivateAsk(null); }} title={t("private.title")} body={t("private.body", {addresses: `\u2066${privateAsk?.addresses.join(", ") ?? ""}\u2069`})} confirmLabel={t("private.yes")} onConfirm={() => { if (privateAsk) refresh(privateAsk.id, privateAsk.addresses); }}/>
 	</Backdrop>;

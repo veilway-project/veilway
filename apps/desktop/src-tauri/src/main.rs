@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use std::io::Write;
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
@@ -197,7 +198,7 @@ async fn bundle_install(app:AppHandle, backend:State<'_, Arc<Backend>>)->Result<
 	let target=format!("{}-{}", if cfg!(target_os="macos") {"darwin"} else {std::env::consts::OS}, std::env::consts::ARCH);
 	let manifest=json!({"version": staged["version"], "platforms": {target: {"url": "https://invalid/", "signature": base64::engine::general_purpose::STANDARD.encode(staged["signature"].as_str().unwrap_or_default())}}});
 	let update=app.updater().map_err(|e| format!("updater unavailable: {e}"))?.restore_update(manifest).map_err(|e| e.to_string())?.ok_or_else(|| "app_not_newer".to_string())?;
-	backend.quit().await;
+	backend.quit().await?;
 	tracing::info!("installing app part {} from a bundle", update.version);
 	tokio::task::spawn_blocking(move || update.install(&bytes)).await.map_err(|e| e.to_string())?.map_err(|e| format!("update failed: {e}"))?;
 	app.restart()
@@ -304,7 +305,7 @@ async fn check_update(app:AppHandle)->Result<UpdateInfo, String>{
 #[tauri::command]
 async fn install_update(app:AppHandle, backend:State<'_, Arc<Backend>>)->Result<(), String>{
 	let update=app.updater().map_err(|e| format!("updater unavailable: {e}"))?.check().await.map_err(|e| format!("update check failed: {e}"))?.ok_or_else(|| "Already up to date".to_string())?;
-	backend.quit().await; // the installer restarts the app and replaces the executable the helper runs from, so the helper goes first and restores routes and dns
+	backend.quit().await?; // the installer restarts the app and replaces the executable the helper runs from, so the helper goes first and restores routes and dns
 	tracing::info!("installing update {}", update.version);
 	let handle=app.clone();
 	let mut downloaded=0usize;
@@ -371,6 +372,39 @@ fn show(app:&AppHandle){
 	if let Some(w)=app.get_webview_window("main"){let _=w.show(); let _=w.unminimize(); let _=w.set_focus();}
 }
 
+/// A quit is under way, so a second one only shows the window.
+static QUITTING:AtomicBool=AtomicBool::new(false);
+
+/// Tears the tunnel down, so that routes, dns and the kill switch are restored, and then ends the app. The window says so when that takes more than a moment, and an app that could not do it stays open and says why (`quitting`), since the internet may be blocked without it. `again` is the user's next try from that message: it may start a helper, with the administrator prompt, where none is left.
+fn quit(app:AppHandle, again:bool){
+	if QUITTING.swap(true, Ordering::SeqCst){return show(&app)}
+	tauri::async_runtime::spawn(async move{
+		let backend=app.state::<Arc<Backend>>().inner().clone();
+		let ending=async{
+			if again{backend.call(Call::Disconnect).await?;}
+			backend.quit().await
+		};
+		tokio::pin!(ending);
+		let ended=match tokio::time::timeout(Duration::from_millis(700), &mut ending).await{
+			Ok(ended)=>ended,
+			Err(_)=>{
+				show(&app);
+				let _=app.emit("quitting", serde_json::json!({"error":null}));
+				ending.await
+			}
+		};
+		let Err(error)=ended else {return app.exit(0)};
+		tracing::warn!("the app could not quit cleanly: {error}");
+		QUITTING.store(false, Ordering::SeqCst);
+		show(&app);
+		let _=app.emit("quitting", serde_json::json!({"error":error}));
+	});
+}
+
+/// The answers to a quit that failed: try again, or with `force` end the app with whatever is still in force.
+#[tauri::command]
+fn quit_app(app:AppHandle, force:bool){if force{app.exit(0)}else{quit(app, true)}}
+
 fn main(){
 	let args:Vec<String>=std::env::args().collect();
 	if args.get(1).map(String::as_str)==Some("--helper"){
@@ -378,6 +412,8 @@ fn main(){
 		let owner=after("--uid").or_else(|| after("--sid")).map(String::as_str);
 		std::process::exit(after("--dir").map_or(2, |d| helper::main(&PathBuf::from(d), owner)));
 	}
+	#[cfg(windows)]
+	if args.get(1).map(String::as_str)==Some("--cleanup"){std::process::exit(helper::cleanup())}
 	let _=START.set(Instant::now());
 	tracing_subscriber::registry().with(LogLayer{sink:push_log, helper:false}).init();
 	tauri::Builder::default()
@@ -389,7 +425,7 @@ fn main(){
 		.plugin(tauri_plugin_dialog::init())
 		// Closing the window keeps the tunnel up and leaves the app in the tray; Quit in the tray menu is the real exit.
 		.on_window_event(|w, e| if let tauri::WindowEvent::CloseRequested{api, ..}=e{api.prevent_close(); let _=w.hide();})
-		.invoke_handler(tauri::generate_handler![import_open, import_qr, scan_frame, import_proceed, import_keep, import_cancel, share_link, share_file, bundle_pick, bundle_document, bundle_notices, bundle_close, bundle_install, library, refresh, remove, answer_hosts, set_lan, xray_state, xray_install, xray_remove, get_alpha, set_alpha, connect, answer, disconnect, select_exit, status, log_history, check_update, install_update, get_settings, set_settings, open_link, get_autostart, set_autostart])
+		.invoke_handler(tauri::generate_handler![import_open, import_qr, scan_frame, import_proceed, import_keep, import_cancel, share_link, share_file, bundle_pick, bundle_document, bundle_notices, bundle_close, bundle_install, library, refresh, remove, answer_hosts, set_lan, xray_state, xray_install, xray_remove, get_alpha, set_alpha, connect, answer, disconnect, quit_app, select_exit, status, log_history, check_update, install_update, get_settings, set_settings, open_link, get_autostart, set_autostart])
 		.setup(|app|{
 			let _=HANDLE.set(app.handle().clone());
 			let (handle, dir)=(app.handle().clone(), app.path().app_config_dir()?.join("helper"));
@@ -407,11 +443,7 @@ fn main(){
 			let mut tray=TrayIconBuilder::with_id("main").tooltip("Veilway").menu(&menu).show_menu_on_left_click(false)
 				.on_menu_event(|app, e| match e.id.as_ref(){
 					"open"=>show(app),
-					"quit"=>{
-						let app=app.clone();
-						// Tear the tunnel down first so routes and dns are restored before the process goes away.
-						tauri::async_runtime::spawn(async move{app.state::<Arc<Backend>>().quit().await; app.exit(0);});
-					}
+					"quit"=>quit(app.clone(), false),
 					_=>{}
 				})
 				.on_tray_icon_event(|tray, e| if let TrayIconEvent::Click{button:MouseButton::Left, button_state:MouseButtonState::Up, ..}=e{show(tray.app_handle())});

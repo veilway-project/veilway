@@ -39,6 +39,8 @@ export type Settings = {auto_update: boolean, theme: string, locale: string, kil
 export type UpdateInfo = {available: boolean, version: string, notes: string, current: string};
 export type Options = {local_names: boolean, routes: string[], transport?: string | null};
 export type Ended = {error: string | null, kept: boolean};
+// The app is ending: null while it disconnects, the reason once it could not. Only the desktop sends it.
+export type Quitting = {error: string | null};
 export type Progress = {downloaded: number, total: number | null};
 // A bundle as the helper reviewed it (src-tauri/src/bundle.rs). `signer` is the provider's name when `release` is false. `subscription` is set where a newer document can be applied.
 export type BundleApp = {platform: string, version: string, size: number, newer: boolean, installable: boolean};
@@ -75,6 +77,7 @@ type Commands = {
 	xray_remove: [{}, XrayState],
 	answer: [{yes: boolean}, null],
 	disconnect: [{}, null],
+	quit_app: [{force: boolean}, null],
 	select_exit: [{id: string, tag: string | null}, Subscription[]],
 	status: [{}, Running],
 	log_history: [{}, string[]],
@@ -88,7 +91,7 @@ type Commands = {
 	open_vpn_settings: [{}, null]
 };
 
-type Events = {status: StatusView, question: string, ended: Ended, log: string, "update-progress": Progress, "xray-install": XrayInstallPush};
+type Events = {status: StatusView, question: string, ended: Ended, quitting: Quitting, log: string, "update-progress": Progress, "xray-install": XrayInstallPush};
 
 // Every command answers with its value or rejects with the plain-words text the window shows.
 export function call<C extends keyof Commands>(command: C, args: Commands[C][0] = {} as Commands[C][0]): Promise<Commands[C][1]> {

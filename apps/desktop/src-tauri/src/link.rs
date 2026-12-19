@@ -12,6 +12,12 @@ use tokio::io::{BufReader, WriteHalf};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+#[cfg(target_os = "linux")]
+use veilway_linux as platform;
+#[cfg(target_os = "macos")]
+use veilway_macos as platform;
+#[cfg(windows)]
+use veilway_windows as platform;
 
 const CALL_WAIT: Duration = Duration::from_secs(120);
 /// The time the user has to type an administrator password.
@@ -193,19 +199,18 @@ impl Backend {
 		link.call(call).await
 	}
 
-	/// For the tray's Quit and an update: stops a helper that is there, the one this window has open or one a token file still belongs to, and never raises the prompt. Without one there is nothing to stop.
-	pub async fn quit(&self) {
-		let mut guard = self.link.lock().await;
-		let open = guard.as_ref().filter(|link| !link.closed()).cloned();
-		let link = match open {
-			Some(link) => Some(link),
-			None => match read_token(&self.dir) {
-				Some(token) => self.attach(&token).await.ok(),
-				None => None,
-			},
+	/// For the tray's Quit and an update: stops a helper that is there and never raises the prompt. Without one there is nothing to stop, unless the kill switch of an earlier one can be seen. An error means traffic may still be blocked once the app is gone.
+	pub async fn quit(&self) -> Result<(), String> {
+		// On a channel of its own, so that it waits neither for the answer to an earlier request nor for an open administrator prompt.
+		let own = match read_token(&self.dir) {
+			Some(token) => match ipc::connect().await {Ok(conn) => Link::over(conn, &token, Arc::new(|_| {})).await.ok(), Err(_) => None},
+			None => None,
 		};
-		*guard = None;
-		if let Some(link) = link {let _ = link.call(Call::Quit).await;}
+		match own.or_else(|| self.link.try_lock().ok().and_then(|guard| guard.as_ref().filter(|link| !link.closed()).cloned())) {
+			Some(link) => link.call(Call::Quit).await.map(drop),
+			None if platform::firewall::present() == Some(true) => Err("The helper is not running, and the kill switch is still in force.".into()),
+			None => Ok(()),
+		}
 	}
 }
 

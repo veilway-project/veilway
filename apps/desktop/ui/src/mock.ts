@@ -1,5 +1,5 @@
 // Development only: stands in for the Tauri side so the screens can run in a plain browser. main.tsx loads it only when Vite runs in "mock" mode, so a production build never contains it.
-// The address picks the scene and the display: ?scene=empty|question|connected|fallback|offer|xray&lang=en|fa&scheme=dark|light&proxy=on|only (the local proxy, already on), and &kept for a connection that dropped with the kill switch left on. "offer" holds pasted links with no Xray add-on, "xray" is connected through it.
+// The address picks the scene and the display: ?scene=empty|question|connected|fallback|offer|xray|quitting|quit-failed&lang=en|fa&scheme=dark|light&proxy=on|only (the local proxy, already on), and &kept for a connection that dropped with the kill switch left on. "offer" holds pasted links with no Xray add-on, "xray" is connected through it.
 import type {BundleReview, Host, LegacyOffer, ProxySettings, Running, Settings, StatusView, Subscription, XrayState} from "./tauri.ts";
 
 const query = new URLSearchParams(location.search), scene = query.get("scene") ?? "connected";
@@ -63,6 +63,7 @@ const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
 		const id = nextId++;
 		listeners.push({event: String(args.event), handler: Number(args.handler), id});
 		if (args.event === "question" && scene === "question") setTimeout(() => emit("question", "On some networks the only way through may be one that does not look like web traffic. Someone watching the network can tell that something unusual is going on, though not what. Allow it for this connection?"), 400);
+		if (args.event === "quitting" && (scene === "quitting" || scene === "quit-failed")) setTimeout(() => emit("quitting", {error: scene === "quit-failed" ? "The connection did not stop in time." : null}), 300);
 		return id;
 	},
 	"plugin:event|unlisten": () => null,
@@ -88,6 +89,7 @@ const answers: Record<string, (args: Record<string, unknown>) => unknown> = {
 		return null;
 	},
 	xray_remove: () => { xrayInstalled = false; return xrayState(); },
+	quit_app: args => { if (!args.force) setTimeout(() => emit("quitting", {error: "The connection did not stop in time."}), 1500); return null; },
 	disconnect: () => { connected = false; kept = false; return null; },
 	answer: () => null,
 	select_exit: args => { selected = (args.tag as string | null) ?? null; return [subscription(languages[0] === "fa")]; },
