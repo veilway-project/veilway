@@ -703,9 +703,9 @@ pub(super) fn exit_for<'a>(plan: &'a Plan, at: usize, ip: IpAddr, protocol: u8, 
 		Backend::Block => Err((Reason::BlockExit, format!("exit {tag} blocks"))),
 		// The gateways of an upstream's profile are the engine's own, as they are for the flows of the tunnels: no flow of a user goes there through that exit, whichever way it came in.
 		Backend::Chain {links} if plan.reaches_upstream(links, ip) => Err((Reason::Gate, format!("exit {tag} is an upstream, and the address is a gateway of its profile"))),
-		// TCP goes through a `chain` exit as a tunnel's connection does (`tunnel::dial`): None is that.
-		Backend::Chain {links} if protocol == 6 && !plan.upstream_backed(links) => Ok((exit, None)),
-		_ => Err((Reason::Unsupported, format!("exit {tag} is not a netstack exit, which is all the add-on can use for UDP"))),
+		// TCP and UDP go through a `chain` exit as a tunnel's connection and session do (`tunnel::dial`, `tunnel::datagrams_through`): None is that.
+		Backend::Chain {links} if !plan.upstream_backed(links) => Ok((exit, None)),
+		_ => Err((Reason::Unsupported, format!("exit {tag} is not a netstack exit or a chain of links, which is all the add-on can use"))),
 	}
 }
 

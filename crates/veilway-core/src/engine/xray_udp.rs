@@ -1,6 +1,6 @@
 //! UDP through the hop of the Xray add-on, and through the SOCKS5 and mixed inbounds of a node (`proxy`), which run this same code. Xray asks for a UDP ASSOCIATE for the traffic of a client, logged in as that client's user, and the hop answers with a socket of its own on 127.0.0.1 for that association alone. Datagrams from Xray come in wrapped in the SOCKS5 header of RFC 1928 and carry their destination.
 //! A proxy inbound's relay socket is on the address the client connected to, and the association ends with its control connection. On loopback (on Linux) datagrams are tied to the user id that owns the control connection, as Xray's are. On any other address the client has to say the port it sends from, and only datagrams from that address and port are carried.
-//! Each destination is a flow of the user, started by its first datagram and decided the way a flow of the tunnel is: the destination gate, the rules, the user's exits and quota, the counters of the user and of the exit, and the exit's outbound for UDP, which is `flows::udp_exit`, the code the tunnel's flows run. Port 53 follows the tunnel's rule too: with `dns.hijack` on, whatever is sent there is a query for the node's own resolver.
+//! Each destination is a flow of the user, started by its first datagram and decided the way a flow of the tunnel is: the destination gate, the rules, the user's exits and quota, the counters of the user and of the exit, and the exit's outbound for UDP, which is `flows::udp_exit`, the code the tunnel's flows run, or for a `chain` exit the link, as a tunnel's session goes (`tunnel::datagrams_through`). Port 53 follows the tunnel's rule too: with `dns.hijack` on, whatever is sent there is a query for the node's own resolver.
 //! An association lives as long as the TCP connection that asked for it, and is ended sooner when it is quiet, when its user is cut off or removed, and when Xray's side misbehaves. Datagrams that do not parse are dropped and counted, never answered.
 use super::flows::{self, Datagrams, DNS_IDLE, UDP_OVERHEAD, UDP_OVERHEAD_V6};
 use super::plan::{Backend, Plan};
@@ -9,7 +9,7 @@ use super::route::{By, Decision, Reason};
 use crate::config::RuleTransport;
 use super::xray::{exit_for, linger, reply, resolve, Open, Slot, Target};
 use super::xray_owner::Lookup;
-use super::{dns, gate, Shared};
+use super::{dns, gate, tunnel, Shared};
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -142,22 +142,22 @@ async fn flow(shared: Arc<Shared>, plan: Arc<Plan>, at: usize, target: Target, f
 		return Some(reason);
 	};
 	let (exit, outbound) = match exit_for(&plan, at, ip, 17, port, name, plan.proxy_index(via.inbound.as_deref()), Some(via.inbound.as_ref().map_or(RuleTransport::Xray, |_| RuleTransport::Socks5))) {
-		Ok((exit, Some(outbound))) => (exit, outbound),
-		Ok((_, None)) => unreachable!("a chain exit is given for TCP only"),
+		Ok(found) => found,
 		Err((reason, why)) => {
 			shared.count(reason);
 			tracing::debug!("{label}: user {user}: udp to {shown}: {why}");
 			return Some(reason);
 		}
 	};
-	let Backend::Netstack {udp_idle, ..} = &plan.exits[exit].backend else {return None};
+	// A `chain` exit has no idle time of its own: its flows end as a tunnel's sessions do.
+	let udp_idle = if let Backend::Netstack {udp_idle, ..} = &plan.exits[exit].backend {*udp_idle} else {tunnel::SESSION};
 	// The tunnel refuses a destination of the other family than the exit's address the same way.
-	if outbound.other_family(ip) {
+	if outbound.is_some_and(|outbound| outbound.other_family(ip)) {
 		shared.count(Reason::Unsupported);
 		tracing::debug!("{label}: user {user}: udp to {shown}: the exit's address is of the other family");
 		return Some(Reason::Unsupported);
 	}
-	let (dst, seen, idle) = (SocketAddr::new(ip, port), Arc::new(Mutex::new(Instant::now())), if port == 53 {(*udp_idle).min(DNS_IDLE)} else {*udp_idle});
+	let (dst, seen, idle) = (SocketAddr::new(ip, port), Arc::new(Mutex::new(Instant::now())), if port == 53 {udp_idle.min(DNS_IDLE)} else {udp_idle});
 	let pipe = Pipe {shared: shared.clone(), plan: plan.clone(), user: at, from, back, header: flows::udp_header(dst), seen: seen.clone(), overhead: if dst.is_ipv4() {UDP_OVERHEAD} else {UDP_OVERHEAD_V6}};
 	tracing::debug!("{label}: user {user}: udp to {shown} through exit {}", plan.exits[exit].tag);
 	let quiet = async {
@@ -167,15 +167,21 @@ async fn flow(shared: Arc<Shared>, plan: Arc<Plan>, at: usize, target: Target, f
 			tokio::time::sleep_until(until.into()).await;
 		}
 	};
-	let carried = flows::udp_exit(&shared, &plan, at, exit, (outbound, exit, true), By::Backend, pipe, dst, REPLY_MTU, None, &|_| true);
+	let carried = async {
+		let Some(outbound) = outbound else {
+			let mut pipe = pipe;
+			tunnel::datagrams_through(&shared, &plan.exits[exit].tag, dst, &mut pipe).await;
+			return None;
+		};
+		// The exit's proxy has no UDP and its policy refuses, or hands the flow to an exit the add-on cannot use.
+		match flows::udp_exit(&shared, &plan, at, exit, (outbound, exit, true), By::Backend, pipe, dst, REPLY_MTU, None, &|_| true).await.map(|(_, decision)| decision) {
+			Some(Decision::Refuse {reason, ..}) => Some(reason),
+			Some(_) => Some(Reason::Unsupported),
+			None => None,
+		}
+	};
 	tokio::select! {
-		left = carried => {
-			// The exit's proxy has no UDP and its policy refuses, or hands the flow to an exit the add-on cannot use.
-			let reason = match left.map(|(_, decision)| decision) {
-				Some(Decision::Refuse {reason, ..}) => Some(reason),
-				Some(_) => Some(Reason::Unsupported),
-				None => None,
-			};
+		reason = carried => {
 			if let Some(reason) = reason {shared.count(reason)}
 			reason
 		}

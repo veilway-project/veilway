@@ -243,6 +243,37 @@ async fn a_chain_exit_that_is_down_refuses_at_once() {
 	net.stop().await;
 }
 
+// A user's UDP through a proxy inbound, which runs the Xray hop's code, goes through a `chain` exit as a tunnel's session does, and the answers come back to the association.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_proxy_inbounds_udp_goes_through_a_chain_exit_and_is_answered() {
+	let net = Net::start("tunnels-proxy-udp", vec![]).await;
+	let (socks, mut doc) = (listen(), net.doc.clone());
+	doc["inbounds"] = json!([{"tag": "s", "type": "socks5", "listen": socks.to_string()}]);
+	doc["users"] = json!([{"name": "alice", "exits": "all", "proxy_password": "alice-secret-pass-01", "devices": []}]);
+	net.entry.reload(doc.to_string().into_bytes(), None).await.unwrap_or_else(|e| panic!("the reload was refused: {e:?}"));
+	let mut control = TcpStream::connect(socks).await.unwrap();
+	let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+	let hint = if cfg!(target_os = "linux") {SocketAddr::from(([0, 0, 0, 0], 0))} else {client.local_addr().unwrap()};
+	let login = [&[5, 1, 2, 1, 5][..], b"alice", &[20], b"alice-secret-pass-01"].concat();
+	let (mut said, mut answer) = ([0u8; 4], [0u8; 10]);
+	control.write_all(&login).await.unwrap();
+	control.read_exact(&mut said).await.unwrap();
+	assert_eq!(said, [5, 2, 1, 0], "the login was refused");
+	let IpAddr::V4(ip) = hint.ip() else {unreachable!()};
+	control.write_all(&[&[5, 3, 0, 1][..], &ip.octets(), &hint.port().to_be_bytes()].concat()).await.unwrap();
+	control.read_exact(&mut answer).await.unwrap();
+	assert_eq!(answer[1], 0, "the udp associate was refused");
+	let relay = SocketAddr::from(([answer[4], answer[5], answer[6], answer[7]], u16::from_be_bytes([answer[8], answer[9]])));
+	let far: SocketAddr = FAR.parse().unwrap();
+	let IpAddr::V4(to) = far.ip() else {unreachable!()};
+	let datagram = [&[0, 0, 0, 1][..], &to.octets(), &far.port().to_be_bytes(), b"through the link"].concat();
+	let mut buf = vec![0u8; 2048];
+	client.send_to(&datagram, relay).await.unwrap();
+	let (n, _) = timeout(Duration::from_secs(10), client.recv_from(&mut buf)).await.expect("no answer through the chain exit within 10 s").unwrap();
+	assert_eq!(&buf[..n], &datagram[..], "the answer is not the echo of the datagram, with the header of where it came from");
+	net.stop().await;
+}
+
 // "A source holds at most 16 ... and at most 8 new ones per second."
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn one_source_opens_at_most_eight_a_second_and_holds_sixteen() {

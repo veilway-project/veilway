@@ -1,6 +1,7 @@
 //! Tunnels (node links page, "Tunnels"): one TCP or UDP port of the entry forwarded to one address on the far side of a link, with no client and no user. The node listens on the tunnel's address and opens each connection, or each UDP session, inside the link.
 //! "A flow from the entry's link address, like any user's flow": the source is the link's address and the source port is drawn from the entry's translation (`chain::Nat`), from the same range and the same table as users' flows, with the same rest time. What the far node answers is found there by that port and handed to the connection or session.
 //! The exit cannot tell a tunnel's flow from a user's. Nothing here is charged to a user: "a tunnel belongs to the operator".
+use super::flows::Datagrams;
 use super::netstack;
 use super::chain::HOPS;
 use super::plan::{Backend, Plan};
@@ -31,7 +32,7 @@ const CONNECT: Duration = Duration::from_secs(10);
 /// "A connection with no byte either way for 1 hour is closed."
 const IDLE: Duration = Duration::from_secs(3600);
 /// "A session ends 60 s after the client last sent."
-const SESSION: Duration = Duration::from_secs(60);
+pub(super) const SESSION: Duration = Duration::from_secs(60);
 /// How often a connection looks at its link and its deadlines when nothing else wakes it, and how often the sessions of a UDP tunnel are looked at.
 const TICK: Duration = Duration::from_secs(1);
 /// What each side of the userspace TCP of a connection buffers. The memory is not touched until bytes are in it.
@@ -312,6 +313,41 @@ pub(super) async fn dial(shared: &Arc<Shared>, exit: &str, target: SocketAddr) -
 	});
 	open.await.map_err(|_| anyhow::anyhow!("the link did not open the connection"))?;
 	Ok(near)
+}
+
+/// One UDP flow to `target` through the `chain` exit `exit`, sent from a translated port of the link as a tunnel's session is, for the Xray hop and the proxy inbounds. It stays on the link it started on and ends when `stream` does, when that link is down or when the link has no address of the target's family; the caller ends it when it idles. Not counted with any tunnel.
+pub(super) async fn datagrams_through<S: Datagrams>(shared: &Arc<Shared>, exit: &str, target: SocketAddr, stream: &mut S) {
+	let key = Key {protocol: Protocol::UDP, src: IpAddr::from([0, 0, 0, 0]), dst: target.ip(), sport: 0, dport: target.port()};
+	let Some((_, link)) = route(shared, &shared.plan(), exit, How::Pick(&key)) else {return};
+	let (id, state, (queue, mut arrivals)) = (shared.plan().links[link].id, Arc::new(State::default()), mpsc::channel::<Vec<u8>>(QUEUE));
+	let Some(port) = shared.nat.tunnel(id, Protocol::UDP, target, queue, state) else {return};
+	let _mapping = Mapping {shared: shared.clone(), link: id, protocol: Protocol::UDP, target, port};
+	let mut buf = vec![0u8; 65535];
+	loop {
+		tokio::select! {
+			received = stream.recv(&mut buf) => {
+				let Ok(n) = received else {return};
+				let plan = shared.plan();
+				let Some((exit, link)) = route(shared, &plan, exit, How::Stay(&id)) else {return};
+				let of = &plan.links[link];
+				let Some(address) = of.address(target.is_ipv4()) else {return};
+				// A datagram larger than the link carries is dropped, as a tunnel's is.
+				if n + if target.is_ipv4() {28} else {48} > usize::from(of.mtu()) {continue}
+				let mut raw = Vec::with_capacity(n + 48);
+				let built = match (address, target.ip()) {
+					(IpAddr::V4(from), IpAddr::V4(to)) => PacketBuilder::ipv4(from.octets(), to.octets(), HOPS).udp(port, target.port()).write(&mut raw, &buf[..n]),
+					(IpAddr::V6(from), IpAddr::V6(to)) => PacketBuilder::ipv6(from.octets(), to.octets(), HOPS).udp(port, target.port()).write(&mut raw, &buf[..n]),
+					_ => return,
+				};
+				if built.is_ok() {shared.tunnelled(&plan, exit, link, raw).await;}
+			}
+			Some(raw) = arrivals.recv() => {
+				// The translation has matched the target's address and port, and the port is this flow's alone.
+				let Some(packet) = netstack::parse(&raw).filter(|packet| packet.protocol == Protocol::UDP && !packet.fragment && packet.len >= packet.upper + 8 && packet.dport == port) else {continue};
+				if stream.send(&raw[packet.upper + 8..packet.len]).await.is_err() {return}
+			}
+		}
+	}
 }
 
 /// Copies one connection of `stream` through the link, telling `opened` once the far side answered. False when the stream is to be reset.
