@@ -275,8 +275,9 @@ wait_for 60 flows_x; check $? "alice is back before the rotation"
 count_drive rotate -e NODE_IP=$SERVER
 NEW_LINK="$(statekey xray_link)"
 [ "$NEW_LINK" != "$LINK" ]; check $? "the panel's link for alice is a different one after the rotation"
-python3 -I "$HERE/clientcfg.py" "$NEW_LINK" 1084 >"$WORK/xrayc/new.json" || die "client config"
-docker exec -d $P-client sh -c '/xc/xray run -config /xc/new.json >/xray-new.log 2>&1'
+# Written inside the container: a file made on the host a moment ago can still read as empty through the shared folder of Docker Desktop.
+python3 -I "$HERE/clientcfg.py" "$NEW_LINK" 1084 | docker exec -i $P-client sh -c 'cat >/new.json' || die "client config"
+docker exec -d $P-client sh -c '/xc/xray run -config /new.json >/xray-new.log 2>&1'
 wait_for 20 cli sh -c 'ss -ltn | grep -q ":1084 "'
 newer_x() { proxied "http://$RESP:8000/" 1084 | grep -q "src=$SERVER\$"; }
 wait_for 60 newer_x; check $? "the new link works once the node has taken the change"
