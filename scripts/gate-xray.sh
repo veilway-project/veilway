@@ -297,5 +297,12 @@ sleep 8
 srv sh -c "journalctl -u veilway.service --no-pager 2>/dev/null | grep -q 'not the pinned release'"; check $? "the node logs that it will not run an executable that does not match its pin"
 srv sh -c "pgrep -f '^xray run -config'" >/dev/null; [ $? != 0 ]; check $? "and no xray runs"
 srv sh -c "journalctl -u veilway-xray.service --no-pager 2>/dev/null | grep -q 'not the pinned release'"; check $? "the host logs the same refusal"
+# The saved installer is made one of a release with another Xray pin, and the signed one of the release under test brings the add-on back. The unit's sandbox is the real one; the drop-in only answers the question about the test overrides.
+echo "== 10. an update asked for by the panel brings the Xray-core the new release pins"
+sed "s/^SCRIPT_VERSION=.*/SCRIPT_VERSION=\"$TAG\"/" "$ROOT/scripts/veilway.sh" >"$WORK/site/veilway-project/veilway/releases/download/$TAG/veilway.sh"
+docker run --rm -v "$WORK":/w $P-tools sh -c "cd /w/keys && minisign -S -s node.key -m /w/site/veilway-project/veilway/releases/download/$TAG/veilway.sh -t 'veilway $TAG veilway.sh' </dev/null >/dev/null"; check $? "the release has a signed installer"
+srv sh -c "sed -i 's/^XRAY_RELEASE=.*/XRAY_RELEASE=\"v0.0.1\"/' /usr/local/sbin/veilway.sh && echo v0.0.1 >$ADDONS/release && mkdir -p /etc/systemd/system/veilway-panel-update.service.d && printf '[Service]\nExecStart=\nExecStart=/usr/local/sbin/veilway.sh panel-update-request --yes --version $TAG\n' >/etc/systemd/system/veilway-panel-update.service.d/gate.conf && systemctl daemon-reload && systemctl set-environment VEILWAY_TESTING=1 VEILWAY_RELEASE_BASE=https://$RELHOST VEILWAY_RAW_BASE=https://$RELHOST/raw VEILWAY_NODE_PUBKEY='$NODE_PUBKEY' VEILWAY_PANEL_PUBKEY='$PANEL_PUBKEY' && systemctl stop veilway-panel-update.path && printf both >/var/lib/veilway-panel-update/request && timeout 120 systemctl start veilway-panel-update.service"; check $? "the update service finished in its sandbox"
+[ "$(srv cat $ADDONS/release)" = "$XRAY" ]; check $? "the add-on is the release the new installer pins"
+wait_for 60 srv sh -c "pgrep -f '^xray run -config'"; check $? "and xray runs again"
 echo "== xray gate: $FAILS failed"
 [ "$FAILS" = 0 ]

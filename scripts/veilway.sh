@@ -675,8 +675,9 @@ UMask=0077
 EOF
 }
 
-# The node is let into the group of Xray's user, and so into the folder of the Xray outbounds' sockets. It is a member of the group in the system's own files, and not a setting of the node's unit, so that `veilway doctor` run as that user sees what the node sees. The node takes the group when it starts.
+# The node is let into the group of Xray's user, and so into the folder of the Xray outbounds' sockets. It is a member of the group in the system's own files, and not a setting of the node's unit, so that `veilway doctor` run as that user sees what the node sees. The node takes the group when it starts. A member is left alone: the panel's update service cannot write to /etc/passwd or /etc/group, and an update from the panel ended here.
 xray_node_group() {
+	case " $(id -nG veilway 2>/dev/null) " in *" veilway-xray "*) return 0 ;; esac
 	getent group veilway-xray >/dev/null 2>&1 || { if has groupadd; then act groupadd --system veilway-xray; else act addgroup -S veilway-xray; fi; }
 	if has usermod; then act usermod -aG veilway-xray veilway; else act addgroup veilway veilway-xray; fi
 }
@@ -1222,7 +1223,7 @@ do_update() {
 			fetch_geoip
 			prepare_node_dir
 			node_unit
-			if [ -f "$UNIT_DIR/veilway-xray.service" ]; then xray_units; xray_node_group; fi
+			if [ -f "$UNIT_DIR/veilway-xray.service" ]; then xray_units; xray_node_group || warn "the node could not join the group of Xray's user: run sudo bash $SELF addon xray install"; fi
 			daemon_reload
 			[ -f "$UNIT_DIR/veilway-mirror.service" ] && svc restart veilway-mirror.service
 			svc restart veilway.service
