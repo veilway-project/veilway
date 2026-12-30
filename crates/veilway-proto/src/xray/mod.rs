@@ -3,7 +3,7 @@ pub mod document;
 pub mod profile;
 
 /// The release of Xray-core the apps and the node run.
-pub const RELEASE: &str = "v26.10.21";
+pub const RELEASE: &str = "v26.12.22";
 
 /// The SHA-256 of a target's archive as the release publishes it, and of the `xray` executable the archive holds. A target without a pair is not installed.
 pub struct Pin {
@@ -14,12 +14,12 @@ pub struct Pin {
 
 // Linux: the archive values are from the installer's pins (scripts/veilway.sh) and the executables from the node's (engine/xray.rs). macOS and Windows: the archive values are the `.dgst` files of the release, each checked against its archive, and the executables are the `xray` or `xray.exe` entry of that archive, hashed as delivered.
 pub const PINS: [Pin; 6] = [
-	Pin {target: "linux-64", archive: "0eec3ed4163c273d8c8bf821f7d219e257921cf584aa3fb970715e458e631978", executable: "a27e3f95ab6ce270956d0cecd32eda4686a811afc71c64a6a734a3dede14883e"},
-	Pin {target: "linux-arm64-v8a", archive: "d1304946c486d98e6b886e9b931eaaaebb23835b30e217638037b7f2721d4e9c", executable: "dc3324f437132d70d29ddadea19b202949c2d1230b5d90dac469b03f68829c8b"},
-	Pin {target: "macos-64", archive: "8e5169b429e76ce5f550c8294db465bc259f30c158ba900aa40802b76ad2f66e", executable: "c91e9832e57eb0ef3bc84d1846a05585b30d24eda99429aa4d9a656063eb6a57"},
-	Pin {target: "macos-arm64-v8a", archive: "926cc55fda2a8757dabe4f22dc98772f218ace025f101bd0b68aee232e59d5dc", executable: "94a9bfc0df6a0462552d535861f8a1580a0a6c94f7b0d30fe312daa0024ede2e"},
-	Pin {target: "windows-64", archive: "fc58c39ee2f2717b4c54d28d374362389e5319b20ae44aea76ea45a5243ec827", executable: "c77a00eb84fb93ae044c2d771a1cabcc033b81e487253fbc35b12df6879c1e15"},
-	Pin {target: "windows-arm64-v8a", archive: "bb44af3380c9975f951ce7645c04d56ab600040e68f23974a2806e08e0a3f872", executable: "bf47164a9be92afc87f50f1e22d25730f044222bfd6cedf9a524201379be023f"},
+	Pin {target: "linux-64", archive: "70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e", executable: "1c5640ac2686869b34620ced0677c46482279bd371fb290dc4bade4a5fec7fcd"},
+	Pin {target: "linux-arm64-v8a", archive: "8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6", executable: "8c93d7893cbd54510232fa30c3e0a53282b1b531bc949f077976f86ee473bd42"},
+	Pin {target: "macos-64", archive: "feb840618e02b5df981a920f19b00222c5ff939dfde8e56ac2f7b2cf5a91e6da", executable: "139ea095c50636b6a6e15a06d0370adf1840a30be0dfc0d9962e248ad095e2c3"},
+	Pin {target: "macos-arm64-v8a", archive: "c3557df4142391c5d10e9f05ef35bd7ed5ea0bb6e6d847eeb03ec350db2f130d", executable: "382a6da7ba6f36ae88bc2e44bc72d2cf2d22c5f8d18e5f7473bc8121b214afad"},
+	Pin {target: "windows-64", archive: "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d", executable: "ae822a90c80378365c4656b6606b3f226d36aa7cd4c1255c37fb8f031fcab3eb"},
+	Pin {target: "windows-arm64-v8a", archive: "7617ed02a0cbe8c1257d042b3adc0ce480df148fbd60dce72259341e606811db", executable: "5e77064687a93750903f51d5c2686bc6f3530014fd5c09696f50020a35c82977"},
 ];
 
 pub fn pin(target: &str) -> Option<&'static Pin> {PINS.iter().find(|pin| pin.target == target)}

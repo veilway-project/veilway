@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use veilway_proto::{subscription::legacy, xray::{document::{self, Run}, profile::{self, Refusal}}};
 
 // Every key the document may hold, at any depth. A key outside it fails the walk.
-const KEYS: &[&str] = &["log", "access", "loglevel", "maskAddress", "inbounds", "tag", "listen", "port", "protocol", "settings", "auth", "accounts", "user", "pass", "udp", "ip", "sniffing", "enabled", "outbounds", "vnext", "address", "users", "id", "encryption", "flow", "alterId", "security", "servers", "password", "method", "streamSettings", "network", "tcpSettings", "header", "type", "wsSettings", "path", "headers", "Host", "grpcSettings", "authority", "serviceName", "multiMode", "tlsSettings", "fingerprint", "allowInsecure", "alpn", "serverName", "realitySettings", "publicKey", "shortId", "sockopt", "interface", "routing", "domainStrategy", "rules", "inboundTag", "outboundTag"];
+const KEYS: &[&str] = &["log", "access", "loglevel", "maskAddress", "inbounds", "tag", "listen", "port", "protocol", "settings", "auth", "accounts", "user", "pass", "udp", "ip", "sniffing", "enabled", "outbounds", "address", "id", "encryption", "flow", "security", "password", "method", "streamSettings", "network", "tcpSettings", "header", "type", "wsSettings", "path", "headers", "Host", "grpcSettings", "authority", "serviceName", "multiMode", "tlsSettings", "fingerprint", "allowInsecure", "alpn", "serverName", "realitySettings", "publicKey", "shortId", "sockopt", "interface", "routing", "domainStrategy", "rules", "inboundTag", "outboundTag"];
 
 fn read(link: &str) -> legacy::Entry {legacy::list(link.as_bytes()).unwrap().entries.swap_remove(0)}
 
@@ -92,7 +92,7 @@ fn vless_tls_tcp_document() {
 	let want = json!({
 		"log": {"access": "none", "loglevel": "warning", "maskAddress": "full"},
 		"inbounds": [{"tag": "socks", "listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": {"auth": "password", "accounts": [{"user": "veilway", "pass": "L"}], "udp": true, "ip": "127.0.0.1"}, "sniffing": {"enabled": false}}],
-		"outbounds": [{"tag": "proxy", "protocol": "vless", "settings": {"vnext": [{"address": "192.0.2.10", "port": 443, "users": [{"id": "id", "encryption": "none", "flow": "xtls-rprx-vision"}]}]}, "streamSettings": {"network": "tcp", "tcpSettings": {"header": {"type": "none"}}, "security": "tls", "tlsSettings": {"fingerprint": "firefox", "allowInsecure": false, "alpn": ["h2", "http/1.1"], "serverName": "sni.example.com"}}}, {"tag": "refused", "protocol": "blackhole"}],
+		"outbounds": [{"tag": "proxy", "protocol": "vless", "settings": {"address": "192.0.2.10", "port": 443, "id": "id", "encryption": "none", "flow": "xtls-rprx-vision"}, "streamSettings": {"network": "tcp", "tcpSettings": {"header": {"type": "none"}}, "security": "tls", "tlsSettings": {"fingerprint": "firefox", "allowInsecure": false, "alpn": ["h2", "http/1.1"], "serverName": "sni.example.com"}}}, {"tag": "refused", "protocol": "blackhole"}],
 		"routing": {"domainStrategy": "AsIs", "rules": [{"type": "field", "inboundTag": ["socks"], "outboundTag": "proxy"}]}
 	});
 	assert_eq!(document("vless://id@node.example.com:443?security=tls&sni=sni.example.com&fp=firefox&alpn=h2,http/1.1&flow=xtls-rprx-vision#A", None), want);
@@ -104,7 +104,7 @@ fn vless_reality_grpc_document() {
 	let want = json!({
 		"log": {"access": "none", "loglevel": "warning", "maskAddress": "full"},
 		"inbounds": [{"tag": "socks", "listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": {"auth": "password", "accounts": [{"user": "veilway", "pass": "L"}], "udp": true, "ip": "127.0.0.1"}, "sniffing": {"enabled": false}}],
-		"outbounds": [{"tag": "proxy", "protocol": "vless", "settings": {"vnext": [{"address": "192.0.2.10", "port": 443, "users": [{"id": "id", "encryption": "none", "flow": ""}]}]}, "streamSettings": {"network": "grpc", "grpcSettings": {"serviceName": "svc", "multiMode": false, "authority": "node.example.com"}, "security": "reality", "realitySettings": {"fingerprint": "chrome", "publicKey": pbk, "shortId": "0a", "serverName": "www.example.com"}}}, {"tag": "refused", "protocol": "blackhole"}],
+		"outbounds": [{"tag": "proxy", "protocol": "vless", "settings": {"address": "192.0.2.10", "port": 443, "id": "id", "encryption": "none", "flow": ""}, "streamSettings": {"network": "grpc", "grpcSettings": {"serviceName": "svc", "multiMode": false, "authority": "node.example.com"}, "security": "reality", "realitySettings": {"fingerprint": "chrome", "publicKey": pbk, "shortId": "0a", "serverName": "www.example.com"}}}, {"tag": "refused", "protocol": "blackhole"}],
 		"routing": {"domainStrategy": "AsIs", "rules": [{"type": "field", "inboundTag": ["socks"], "outboundTag": "proxy"}]}
 	});
 	assert_eq!(document(&format!("vless://id@node.example.com:443?security=reality&sni=www.example.com&pbk={pbk}&sid=0a&type=grpc&serviceName=svc&mode=gun#B"), None), want);
@@ -116,7 +116,7 @@ fn vmess_ws_document_with_interface() {
 	let want = json!({
 		"log": {"access": "none", "loglevel": "warning", "maskAddress": "full"},
 		"inbounds": [{"tag": "socks", "listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": {"auth": "password", "accounts": [{"user": "veilway", "pass": "L"}], "udp": true, "ip": "127.0.0.1"}, "sniffing": {"enabled": false}}],
-		"outbounds": [{"tag": "proxy", "protocol": "vmess", "settings": {"vnext": [{"address": "192.0.2.10", "port": 443, "users": [{"id": "uuid", "alterId": 0, "security": "auto"}]}]}, "streamSettings": {"network": "ws", "wsSettings": {"path": "/ws", "headers": {"Host": "cdn.example.com"}}, "security": "none", "sockopt": {"interface": "en0"}}}, {"tag": "refused", "protocol": "blackhole"}],
+		"outbounds": [{"tag": "proxy", "protocol": "vmess", "settings": {"address": "192.0.2.10", "port": 443, "id": "uuid", "security": "auto"}, "streamSettings": {"network": "ws", "wsSettings": {"path": "/ws", "headers": {"Host": "cdn.example.com"}}, "security": "none", "sockopt": {"interface": "en0"}}}, {"tag": "refused", "protocol": "blackhole"}],
 		"routing": {"domainStrategy": "AsIs", "rules": [{"type": "field", "inboundTag": ["socks"], "outboundTag": "proxy"}]}
 	});
 	assert_eq!(document(&link, Some("en0")), want);
@@ -127,7 +127,7 @@ fn trojan_tls_ws_document_names_the_server_when_no_sni_is_given() {
 	let want = json!({
 		"log": {"access": "none", "loglevel": "warning", "maskAddress": "full"},
 		"inbounds": [{"tag": "socks", "listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": {"auth": "password", "accounts": [{"user": "veilway", "pass": "L"}], "udp": true, "ip": "127.0.0.1"}, "sniffing": {"enabled": false}}],
-		"outbounds": [{"tag": "proxy", "protocol": "trojan", "settings": {"servers": [{"address": "192.0.2.10", "port": 443, "password": "pw"}]}, "streamSettings": {"network": "ws", "wsSettings": {"path": "/ws", "headers": {"Host": "cdn.example.com"}}, "security": "tls", "tlsSettings": {"fingerprint": "chrome", "allowInsecure": false, "alpn": [], "serverName": "node.example.com"}}}, {"tag": "refused", "protocol": "blackhole"}],
+		"outbounds": [{"tag": "proxy", "protocol": "trojan", "settings": {"address": "192.0.2.10", "port": 443, "password": "pw"}, "streamSettings": {"network": "ws", "wsSettings": {"path": "/ws", "headers": {"Host": "cdn.example.com"}}, "security": "tls", "tlsSettings": {"fingerprint": "chrome", "allowInsecure": false, "alpn": [], "serverName": "node.example.com"}}}, {"tag": "refused", "protocol": "blackhole"}],
 		"routing": {"domainStrategy": "AsIs", "rules": [{"type": "field", "inboundTag": ["socks"], "outboundTag": "proxy"}]}
 	});
 	assert_eq!(document("trojan://pw@node.example.com:443?type=ws&path=%2Fws&host=cdn.example.com#T", None), want);
@@ -139,7 +139,7 @@ fn shadowsocks_document() {
 	let want = json!({
 		"log": {"access": "none", "loglevel": "warning", "maskAddress": "full"},
 		"inbounds": [{"tag": "socks", "listen": "127.0.0.1", "port": 10808, "protocol": "socks", "settings": {"auth": "password", "accounts": [{"user": "veilway", "pass": "L"}], "udp": true, "ip": "127.0.0.1"}, "sniffing": {"enabled": false}}],
-		"outbounds": [{"tag": "proxy", "protocol": "shadowsocks", "settings": {"servers": [{"address": "192.0.2.10", "port": 8388, "method": "chacha20-ietf-poly1305", "password": "pw"}]}, "streamSettings": {"network": "tcp", "tcpSettings": {"header": {"type": "none"}}, "security": "none"}}, {"tag": "refused", "protocol": "blackhole"}],
+		"outbounds": [{"tag": "proxy", "protocol": "shadowsocks", "settings": {"address": "192.0.2.10", "port": 8388, "method": "chacha20-ietf-poly1305", "password": "pw"}, "streamSettings": {"network": "tcp", "tcpSettings": {"header": {"type": "none"}}, "security": "none"}}, {"tag": "refused", "protocol": "blackhole"}],
 		"routing": {"domainStrategy": "AsIs", "rules": [{"type": "field", "inboundTag": ["socks"], "outboundTag": "proxy"}]}
 	});
 	assert_eq!(document(&link, None), want);
@@ -148,7 +148,7 @@ fn shadowsocks_document() {
 #[test]
 fn a_credential_with_quotes_stays_a_value() {
 	let document = document("vless://a%22b%5Cc@node.example.com:443?security=tls#A", None);
-	assert_eq!(document["outbounds"][0]["settings"]["vnext"][0]["users"][0]["id"], json!("a\"b\\c"));
+	assert_eq!(document["outbounds"][0]["settings"]["id"], json!("a\"b\\c"));
 }
 
 fn refused(link: &str) -> Result<(), Refusal> {profile::check(&read(link)).map(drop)}

@@ -133,7 +133,7 @@ async fn the_add_on_missing_takes_the_outbound_down_with_a_reason_and_nothing_go
 	assert_eq!(document["inbounds"][0]["protocol"], "trojan");
 	assert_eq!(document["inbounds"][0]["settings"]["clients"][0]["password"].as_str().unwrap().len(), 64);
 	assert_eq!(document["routing"]["rules"][0]["inboundTag"][0], "out-up");
-	assert_eq!(document["outbounds"][1]["settings"]["vnext"][0]["address"], "93.184.216.34");
+	assert_eq!(document["outbounds"][1]["settings"]["address"], "93.184.216.34");
 	assert!(document["log"]["maskAddress"] == "full" && document["log"]["access"] == "none");
 	let mut without = doc.clone();
 	without["outbounds"] = json!([{"tag": "plain", "type": "direct"}]);

@@ -14,10 +14,10 @@ pub struct Run<'a> {
 
 pub fn document(profile: &Profile, run: &Run) -> String {
 	let (protocol, settings) = match profile.scheme {
-		Scheme::Vless => ("vless", json!({"vnext": [{"address": run.address.to_string(), "port": profile.port, "users": [{"id": profile.credential.expose(), "encryption": "none", "flow": if profile.flow {"xtls-rprx-vision"} else {""}}]}]})),
-		Scheme::Vmess => ("vmess", json!({"vnext": [{"address": run.address.to_string(), "port": profile.port, "users": [{"id": profile.credential.expose(), "alterId": 0, "security": profile.cipher.as_deref().unwrap_or("auto")}]}]})),
-		Scheme::Trojan => ("trojan", json!({"servers": [{"address": run.address.to_string(), "port": profile.port, "password": profile.credential.expose()}]})),
-		Scheme::Shadowsocks => ("shadowsocks", json!({"servers": [{"address": run.address.to_string(), "port": profile.port, "method": profile.cipher.as_deref().unwrap_or_default(), "password": profile.credential.expose()}]})),
+		Scheme::Vless => ("vless", json!({"address": run.address.to_string(), "port": profile.port, "id": profile.credential.expose(), "encryption": "none", "flow": if profile.flow {"xtls-rprx-vision"} else {""}})),
+		Scheme::Vmess => ("vmess", json!({"address": run.address.to_string(), "port": profile.port, "id": profile.credential.expose(), "security": profile.cipher.as_deref().unwrap_or("auto")})),
+		Scheme::Trojan => ("trojan", json!({"address": run.address.to_string(), "port": profile.port, "password": profile.credential.expose()})),
+		Scheme::Shadowsocks => ("shadowsocks", json!({"address": run.address.to_string(), "port": profile.port, "method": profile.cipher.as_deref().unwrap_or_default(), "password": profile.credential.expose()})),
 	};
 	let server_name = match &profile.security {
 		Security::Tls {sni, ..} => sni.clone(),

@@ -36,11 +36,11 @@ use veilway_proto::proxy::http::Body;
 use veilway_wg::ws::TlsFiles;
 
 /// The release of Xray-core this build runs. The installer pins its archives and `PIN` pins what they hold.
-pub const RELEASE: &str = "v26.10.21";
+pub const RELEASE: &str = "v26.12.22";
 #[cfg(target_arch = "x86_64")]
-pub(super) const PIN: &str = "a27e3f95ab6ce270956d0cecd32eda4686a811afc71c64a6a734a3dede14883e";
+pub(super) const PIN: &str = "1c5640ac2686869b34620ced0677c46482279bd371fb290dc4bade4a5fec7fcd";
 #[cfg(target_arch = "aarch64")]
-pub(super) const PIN: &str = "dc3324f437132d70d29ddadea19b202949c2d1230b5d90dac469b03f68829c8b";
+pub(super) const PIN: &str = "8c93d7893cbd54510232fa30c3e0a53282b1b531bc949f077976f86ee473bd42";
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 pub(super) const PIN: &str = "";
 const HANDSHAKE: Duration = Duration::from_secs(10);
@@ -127,7 +127,7 @@ fn generate(config: &Config, pems: &HashMap<String, (Vec<String>, Vec<String>)>,
 	used.sort_unstable();
 	used.dedup();
 	let mut outbounds = vec![json!({"tag": "refused", "protocol": "blackhole"})];
-	outbounds.extend(used.iter().map(|user| json!({"tag": format!("u-{user}"), "protocol": "socks", "settings": {"servers": [{"address": "127.0.0.1", "port": hop, "users": [{"user": user, "pass": secret}]}]}})));
+	outbounds.extend(used.iter().map(|user| json!({"tag": format!("u-{user}"), "protocol": "socks", "settings": {"address": "127.0.0.1", "port": hop, "user": user, "pass": secret}})));
 	let mut rules: Vec<Value> = used.iter().map(|user| json!({"type": "field", "user": [user], "outboundTag": format!("u-{user}")})).collect();
 	for wire in wires {
 		let Some((inbound, outbound)) = config.outbounds.iter().find(|outbound| matches!(outbound, ConfigOutbound::Xray {tag, ..} if *tag == wire.tag)).and_then(|outbound| xray_out::parts(outbound, wire)) else {continue};
@@ -932,8 +932,8 @@ mod tests {
 		});
 		let id = "3f2b8c1e-5d4a-4e7b-9a6c-1d2e3f4a5b6c";
 		let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-		let server = json!({"log": {"loglevel": "warning"}, "inbounds": [{"listen": "127.0.0.1", "port": provider, "protocol": "vless", "settings": {"clients": [{"id": id}], "decryption": "none"}, "streamSettings": {"network": "tcp"}}], "outbounds": [{"protocol": "freedom", "settings": {"finalRules": [{"action": "allow", "ip": ["127.0.0.0/8"]}]}}]});
-		// Xray from v26.10 blackholes private and loopback targets of freedom unless a final rule allows them, and the echo servers here are on loopback.
+		let server = json!({"log": {"loglevel": "warning"}, "inbounds": [{"listen": "127.0.0.1", "port": provider, "protocol": "vless", "settings": {"clients": [{"id": id}], "decryption": "none"}, "streamSettings": {"network": "tcp"}}], "outbounds": [{"protocol": "freedom", "settings": {"firewall": [{"action": "allow", "ip": ["127.0.0.0/8"]}]}}]});
+		// Xray from v26.10 blackholes private and loopback targets of freedom unless a firewall rule allows them, and the echo servers here are on loopback.
 		let _provider = xray(&path, &server.to_string(), provider).await;
 		let document = |outbound: serde_json::Value| Config::parse(json!({
 			"version": 1,

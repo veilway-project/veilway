@@ -194,10 +194,10 @@ pub(super) fn parts(outbound: &config::Outbound, wire: &Wire) -> Option<(Value, 
 	let (address, port) = (wire.address.to_string(), server.port);
 	let secret = |secret: &Option<config::Secret<String>>| secret.as_ref().map(|secret| secret.expose().clone()).unwrap_or_default();
 	let settings = match protocol {
-		XrayOutboundProtocol::Vless => json!({"vnext": [{"address": address, "port": port, "users": [{"id": secret(id), "encryption": "none", "flow": if flow == &Some(XrayFlow::Vision) {"xtls-rprx-vision"} else {""}}]}]}),
-		XrayOutboundProtocol::Vmess => json!({"vnext": [{"address": address, "port": port, "users": [{"id": secret(id), "alterId": 0, "security": cipher.as_deref().unwrap_or("auto")}]}]}),
-		XrayOutboundProtocol::Trojan => json!({"servers": [{"address": address, "port": port, "password": secret(password)}]}),
-		XrayOutboundProtocol::Shadowsocks => json!({"servers": [{"address": address, "port": port, "method": cipher.as_deref().unwrap_or_default(), "password": secret(password)}]}),
+		XrayOutboundProtocol::Vless => json!({"address": address, "port": port, "id": secret(id), "encryption": "none", "flow": if flow == &Some(XrayFlow::Vision) {"xtls-rprx-vision"} else {""}}),
+		XrayOutboundProtocol::Vmess => json!({"address": address, "port": port, "id": secret(id), "security": cipher.as_deref().unwrap_or("auto")}),
+		XrayOutboundProtocol::Trojan => json!({"address": address, "port": port, "password": secret(password)}),
+		XrayOutboundProtocol::Shadowsocks => json!({"address": address, "port": port, "method": cipher.as_deref().unwrap_or_default(), "password": secret(password)}),
 	};
 	let host = |given: &Option<String>| given.clone().or_else(|| named.clone());
 	let mut stream = match transport {
@@ -261,7 +261,7 @@ mod tests {
 		let (inbound, out) = parts(&outbound(json!({})), &wire()).unwrap();
 		assert_eq!((inbound["listen"].as_str(), inbound["protocol"].as_str(), inbound.get("port")), (Some("/run/veilway-xray-out/oabc-0.sock,0660"), Some("trojan"), None));
 		assert_eq!(inbound["settings"]["clients"][0]["password"], "p".repeat(64));
-		assert_eq!(out["settings"]["vnext"][0]["address"], "93.184.216.34");
+		assert_eq!(out["settings"]["address"], "93.184.216.34");
 		assert_eq!(out["streamSettings"]["tlsSettings"]["serverName"], "provider.example");
 		assert!(out["streamSettings"]["tlsSettings"].get("allowInsecure").is_none());
 	}
@@ -270,10 +270,10 @@ mod tests {
 	fn every_protocol_and_stream_has_the_shape_xray_reads() {
 		let key = "A".repeat(43);
 		let cases = [
-			(json!({"flow": "xtls-rprx-vision"}), "/settings/vnext/0/users/0/flow", json!("xtls-rprx-vision")),
-			(json!({"protocol": "vmess", "cipher": "aes-128-gcm", "security": {"type": "none"}}), "/settings/vnext/0/users/0/security", json!("aes-128-gcm")),
-			(json!({"protocol": "trojan", "password": "a-long-password", "id": null}), "/settings/servers/0/password", json!("a-long-password")),
-			(json!({"protocol": "shadowsocks", "password": "a-password-of-sixteen", "cipher": "aes-256-gcm", "security": {"type": "none"}}), "/settings/servers/0/method", json!("aes-256-gcm")),
+			(json!({"flow": "xtls-rprx-vision"}), "/settings/flow", json!("xtls-rprx-vision")),
+			(json!({"protocol": "vmess", "cipher": "aes-128-gcm", "security": {"type": "none"}}), "/settings/security", json!("aes-128-gcm")),
+			(json!({"protocol": "trojan", "password": "a-long-password", "id": null}), "/settings/password", json!("a-long-password")),
+			(json!({"protocol": "shadowsocks", "password": "a-password-of-sixteen", "cipher": "aes-256-gcm", "security": {"type": "none"}}), "/settings/method", json!("aes-256-gcm")),
 			(json!({"transport": {"type": "ws", "path": "/w"}}), "/streamSettings/wsSettings/headers/Host", json!("provider.example")),
 			(json!({"transport": {"type": "grpc", "service": "svc"}}), "/streamSettings/grpcSettings/authority", json!("provider.example")),
 			(json!({"transport": {"type": "httpupgrade", "path": "/h", "host": "front.example"}}), "/streamSettings/httpupgradeSettings/host", json!("front.example")),

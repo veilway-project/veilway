@@ -67,7 +67,7 @@ STATE_DIR="/var/lib/veilway"
 MIRROR_DIR="/etc/veilway-mirror"
 ADDON_DIR="/usr/local/lib/veilway/addons"
 GEOIP_FILE="/usr/local/lib/veilway/geoip.txt"
-XRAY_RELEASE="v26.10.21"
+XRAY_RELEASE="v26.12.22"
 # Only where the package manager has no minisign. The hash was pinned after the tarball's signature was checked with the author's key RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3.
 MINISIGN_VERSION="0.11"
 MINISIGN_URL="https://github.com/jedisct1/minisign/releases/download/$MINISIGN_VERSION/minisign-$MINISIGN_VERSION-linux.tar.gz"
@@ -1208,7 +1208,7 @@ do_install() {
 }
 
 do_update() {
-	local comp="${1:-both}" cur web decoy sha
+	local comp="${1:-both}" cur web decoy sha pin run=()
 	need_root
 	refuse_links
 	detect_target
@@ -1227,11 +1227,6 @@ do_update() {
 			[ -f "$UNIT_DIR/veilway-mirror.service" ] && svc restart veilway-mirror.service
 			svc restart veilway.service
 		else info "node is not installed, skipped"; fi
-	fi
-	# The node starts only the Xray-core it pins, so an add-on of another release would stop Xray's users after this update. It is installed again here; an add-on installed before v0.3.4 has no release file and counts as another release.
-	if [ -x "$ADDON_DIR/xray/xray" ] && [ "$(cat "$ADDON_DIR/xray/release" 2>/dev/null)" != "$XRAY_RELEASE" ]; then
-		info "the Xray add-on is not Xray-core $XRAY_RELEASE, which this node pins: installing it again"
-		( do_addon xray install ) || warn "the Xray add-on could not be installed again: run sudo bash veilway.sh addon xray install, or Xray's users stay cut off"
 	fi
 	if [ "$comp" = mirror ]; then
 		if [ -f "$UNIT_DIR/veilway-mirror.service" ] || [ "$DRY" = 1 ]; then
@@ -1313,6 +1308,15 @@ EOF
 		web_routes_include "$web" || true
 	fi
 	update_self
+	# The node starts only the Xray-core it pins, so an add-on of another release would stop Xray's users after this update. The pin that counts is the one in the installer of the release just installed, not in this script, which may be older, so that one installs it. An add-on from before v0.3.4 has no release file and counts as another release. The panel's update service cannot write to the add-on's folder, so there systemd runs it outside of that sandbox.
+	if { [ "$comp" = node ] || [ "$comp" = both ]; } && [ -x "$BIN_DIR/veilway" ] && [ -x "$ADDON_DIR/xray/xray" ] && [ -f "$SELF" ]; then
+		pin="$(sed -n 's/^XRAY_RELEASE="\(v[0-9.]*\)"$/\1/p' "$SELF")"
+		if [ -n "$pin" ] && [ "$(cat "$ADDON_DIR/xray/release" 2>/dev/null)" != "$pin" ]; then
+			info "the Xray add-on is not Xray-core $pin, which this node pins: installing it again"
+			[ -w "$ADDON_DIR/xray" ] || run=(systemd-run --quiet --wait --collect --pipe)
+			act ${run[@]+"${run[@]}"} bash "$SELF" addon xray install --yes || warn "the Xray add-on could not be installed again: run sudo bash $SELF addon xray install, or Xray's users stay cut off"
+		fi
+	fi
 	warn "a node restart drops every live tunnel for a moment"
 }
 
@@ -1705,8 +1709,8 @@ do_web() {
 # SHA-256 of the archives of the one Xray-core release this Veilway runs, from the .dgst files the release publishes. Nothing else is trusted: an archive that does not match is refused, and the node checks the executable inside against its own pin before every start.
 xray_pin() {
 	case "$1" in
-		linux-64) printf '%s' 0eec3ed4163c273d8c8bf821f7d219e257921cf584aa3fb970715e458e631978 ;;
-		linux-arm64-v8a) printf '%s' d1304946c486d98e6b886e9b931eaaaebb23835b30e217638037b7f2721d4e9c ;;
+		linux-64) printf '%s' 70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e ;;
+		linux-arm64-v8a) printf '%s' 8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6 ;;
 	esac
 }
 

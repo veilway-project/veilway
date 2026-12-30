@@ -21,7 +21,7 @@ A=11.95.7; B=11.96.7
 CLIENT=$A.40; RA=$A.2; RB=$B.2; SERVER=$B.10; RESP=$B.20; REL=$B.30
 HOST=node.gate.test; RELHOST=releases.gate.test
 TAG=v0.0.1-gate
-XRAY=v26.10.21
+XRAY=v26.12.22
 REL_VOL=veilway-alpha-rel; TGT_VOL=veilway-alpha-target
 LIMITS="--cpus 1 --memory 512m"
 FAILS=0
