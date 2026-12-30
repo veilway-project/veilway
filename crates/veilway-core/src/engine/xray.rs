@@ -115,7 +115,7 @@ fn generate(config: &Config, pems: &HashMap<String, (Vec<String>, Vec<String>)>,
 		// Only HTTP/1.1 is offered, because the web server behind the fallback is spoken to in the clear and takes no HTTP/2.
 		let stream = match pems.get(&inbound.tag) {
 			Some((cert, key)) => json!({"network": "tcp", "security": "tls", "tlsSettings": {"alpn": ["http/1.1"], "certificates": [{"certificate": cert, "key": key}]}}),
-			None => json!({"network": "tcp"}),
+			None => inbound.ws.as_ref().map_or_else(|| json!({"network": "tcp"}), |ws| json!({"network": "ws", "wsSettings": {"path": ws.path}})),
 		};
 		let protocol = match inbound.protocol {
 			XrayProtocol::Vless => "vless",
@@ -788,6 +788,27 @@ mod tests {
 		let clients = &document["inbounds"][0]["settings"]["clients"];
 		assert_eq!((clients[0]["flow"].as_str(), clients[1]["flow"].as_str()), (Some("xtls-rprx-vision"), Some("")));
 		assert_eq!(document["inbounds"][0]["streamSettings"]["tlsSettings"]["certificates"][0], json!({"certificate": ["cert"], "key": ["key"]}));
+	}
+
+	// A `ws` inbound has no certificate to wait for, and Xray is told the path. With VEILWAY_TEST_XRAY the pinned Xray says whether it takes the document.
+	#[test]
+	fn a_websocket_inbound_is_written_with_its_path_and_no_certificate() {
+		let config = Config::parse(json!({
+			"version": 1,
+			"dns": {"servers": ["1.1.1.1:53"]},
+			"inbounds": [],
+			"outbounds": [{"tag": "plain", "type": "direct"}],
+			"exits": [{"tag": "main", "backend": {"type": "netstack", "outbound": "plain"}}],
+			"routing": {"default": "main", "rules": []},
+			"users": [{"name": "alice", "exits": "all", "devices": []}],
+			"xray": {"inbounds": [{"tag": "v1", "protocol": "vless", "listen": "127.0.0.1:8444", "ws": {"path": "/a-long-random-path"}, "clients": [{"user": "alice", "secret": "00000000-0000-0000-0000-000000000001"}]}]}
+		}).to_string().as_bytes()).unwrap();
+		let document = generate(&config, &HashMap::new(), 1, "x", &[]);
+		assert_eq!(document["inbounds"][0]["streamSettings"], json!({"network": "ws", "wsSettings": {"path": "/a-long-random-path"}}));
+		assert_eq!((document["inbounds"][0]["listen"].as_str(), &document["inbounds"][0]["settings"]["fallbacks"]), (Some("127.0.0.1"), &json!([])));
+		let Ok(path) = std::env::var("VEILWAY_TEST_XRAY") else {return};
+		let file = std::env::temp_dir().join(format!("veilway-xray-ws-{}.json", std::process::id()));
+		loads(&path, &document.to_string(), &file);
 	}
 
 	// The add-on's hop is held to the gate of an upstream exit as the tunnel is: a destination that is a gateway of the profile is counted as the gate's refusal, and what else is routed to an upstream exit is refused as unsupported, since the add-on can only use `netstack` exits.

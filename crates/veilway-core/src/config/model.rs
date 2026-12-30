@@ -2099,7 +2099,7 @@ impl Tunnel {
 #[derive(Deserialize, Serialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum XrayProtocol {
-	/// Needs `tls` and a `decoy`. The client secret is a UUID.
+	/// Needs `tls` and a `decoy`, or `ws` in the place of both. The client secret is a UUID.
 	Vless,
 	/// Needs `tls` and a `decoy`. The client secret is a password.
 	Trojan,
@@ -2126,7 +2126,10 @@ pub struct XrayInbound {
 	/// The certificate of the listener: `{"cert": "file.crt", "key": "file.key"}` files next to the config file, or `{"self_signed": true, "name": "optional.example"}` for a key and certificate the node makes, keeps and renews like those of a `tls` transport (files `xray-<tag>.crt` and `xray-<tag>.key` next to the config file). Xray is given them in its document, and a renewal starts it again. The control API's status reports `xray_pins` for both kinds: the lowercase hex SHA-256 of the leaf certificate, the `pinnedPeerCertSha256` of an Xray client. Required for `vless` and `trojan`, and not allowed for `shadowsocks`, which encrypts itself.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub tls: Option<Certificate>,
-	/// Where a connection that is not a user's goes after the TLS handshake: the operator's own web server, the same one the `decoy.origin` of a `tls` transport names. Required for `vless` and `trojan`, not allowed for `shadowsocks`.
+	/// WebSocket behind the operator's own web server, for `vless` only: that server holds the certificate on its public port and passes the requests for `path` here, so the inbound has no `tls` and no `decoy` and `listen` is a loopback address.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ws: Option<XrayWs>,
+	/// Where a connection that is not a user's goes after the TLS handshake: the operator's own web server, the same one the `decoy.origin` of a `tls` transport names. Required for `vless` and `trojan`, not allowed for `shadowsocks` or with `ws`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub decoy: Option<Origin>,
 	/// The server's key for `shadowsocks`: 32 bytes as standard base64. Required for `shadowsocks`, not allowed for the others.
@@ -2135,6 +2138,13 @@ pub struct XrayInbound {
 	/// The users that may use this inbound, each with the credential they present to it.
 	#[schemars(length(max = MAX_USERS))]
 	pub clients: Vec<XrayClient>,
+}
+
+#[derive(Deserialize, Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct XrayWs {
+	/// The path the web server passes on: starts with /, 12 to 256 characters from A-Z a-z 0-9 . _ ~ / -. Make it long and random, since a stranger who asks for it finds out that something other than the website answers there.
+	pub path: String,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema, Clone, Debug, PartialEq, Eq)]

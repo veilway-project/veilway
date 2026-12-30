@@ -31,6 +31,9 @@ impl Bits {
 	fn meets(&self, other: &Bits) -> bool {(0..4).any(|i| self.0[i] & other.0[i] != 0)}
 }
 
+/// Whether a path is one a web server in front and the request line test both pass on: "Request path: at least 12 characters", nothing that needs escaping and no `..` component.
+fn request_path(path: &str) -> bool {path.starts_with('/') && (MIN_PROOF_PATH_BYTES..=MAX_WS_PATH_BYTES).contains(&path.len()) && path.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b)) && path.split('/').all(|part| part != "..")}
+
 /// Maps each entry to its first index and reports every later copy: a list never holds the same entry twice.
 fn index<T: Hash + Eq>(r: &mut Report, at: impl Fn(usize) -> String, entries: impl Iterator<Item = T>) -> HashMap<T, usize> {
 	let mut seen = HashMap::new();
@@ -205,8 +208,7 @@ impl Config {
 					}
 				}
 				if let Transport::Tls {path, decoy, limits, ..} | Transport::WsNative {path, decoy, limits, ..} | Transport::WsPlain {path, decoy, limits, ..} | Transport::Fronted {path, decoy, limits, ..} | Transport::FrontedShaped {path, decoy, limits, ..} = transport {
-					// The characters are those the request line test passes on, and the length is "Request path: at least 12 characters".
-					if !path.starts_with('/') || !(MIN_PROOF_PATH_BYTES..=MAX_WS_PATH_BYTES).contains(&path.len()) || !path.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b)) || path.split('/').any(|part| part == "..") {
+					if !request_path(path) {
 						r.error(format!("{at}.path"), format!("expected a path that starts with /, is {MIN_PROOF_PATH_BYTES} to {MAX_WS_PATH_BYTES} bytes from A-Z a-z 0-9 . _ ~ / - and has no .. component"));
 					}
 					let limits = limits.unwrap_or_default();
@@ -829,7 +831,7 @@ impl Config {
 				if transport.kind == LinkTransportType::Fronted {r.error(format!("{at}.type"), "expected udp, udp-obfs, tls or ws: fronted is not a transport of a link in this version")}
 				if stream != transport.endpoints.is_none() || stream != transport.path.is_some() || stream != transport.candidates.is_some() {r.error(&at, if stream {"expected `path` and `candidates` and no `endpoints`"} else {"expected `endpoints` and neither `path` nor `candidates`"})}
 				if stream && peer.transport_public_key.is_none() {r.error(format!("links[{i}].peer.transport_public_key"), "expected the node transport public key of the other node's inbound: the proofs of a tls or ws transport are sealed to it")}
-				if transport.path.as_ref().is_some_and(|path| !path.starts_with('/') || !(MIN_PROOF_PATH_BYTES..=MAX_WS_PATH_BYTES).contains(&path.len()) || !path.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~/-".contains(&b)) || path.split('/').any(|part| part == "..")) {r.error(format!("{at}.path"), format!("expected a path that starts with /, is {MIN_PROOF_PATH_BYTES} to {MAX_WS_PATH_BYTES} bytes from A-Z a-z 0-9 . _ ~ / - and has no .. component"))}
+				if transport.path.as_ref().is_some_and(|path| !request_path(path)) {r.error(format!("{at}.path"), format!("expected a path that starts with /, is {MIN_PROOF_PATH_BYTES} to {MAX_WS_PATH_BYTES} bytes from A-Z a-z 0-9 . _ ~ / - and has no .. component"))}
 				if transport.endpoints.as_ref().is_some_and(|list| !(1..=MAX_LINK_CANDIDATES).contains(&list.len())) {r.error(format!("{at}.endpoints"), format!("expected 1 to {MAX_LINK_CANDIDATES} endpoints"))}
 				if transport.candidates.as_ref().is_some_and(|list| !(1..=MAX_LINK_CANDIDATES).contains(&list.len())) {r.error(format!("{at}.candidates"), format!("expected 1 to {MAX_LINK_CANDIDATES} candidates"))}
 				dialled_at.extend(transport.endpoints.iter().flatten().take(MAX_LINK_CANDIDATES).enumerate().map(|(k, endpoint)| (format!("{at}.endpoints[{k}]"), endpoint.0)));
@@ -1178,7 +1180,16 @@ impl Config {
 				if let Some((other, _)) = listeners.iter().find(|(_, other)| sealed && other.datagram() && here.port() == other.listen().port() && (here.is_ipv6() && here.ip().is_unspecified() || here.is_ipv4() == other.listen().is_ipv4() && (here.ip() == other.listen().ip() || here.ip().is_unspecified() || other.listen().ip().is_unspecified()))) {
 					r.error(format!("{at}.listen"), format!("conflicts with {other}: a shadowsocks inbound uses its port for UDP as well, and a udp or udp-obfs transport never shares an address and port with it"));
 				}
+				let ws = inbound.ws.is_some();
+				if let Some(ws) = &inbound.ws {
+					if inbound.protocol != XrayProtocol::Vless {r.error(format!("{at}.ws"), "expected no ws: only a vless inbound has one")}
+					if !request_path(&ws.path) {r.error(format!("{at}.ws.path"), format!("expected a path that starts with /, is {MIN_PROOF_PATH_BYTES} to {MAX_WS_PATH_BYTES} bytes from A-Z a-z 0-9 . _ ~ / - and has no .. component"))}
+					// The hop from the web server is in the clear, credential included.
+					if !here.ip().is_loopback() {r.error(format!("{at}.listen"), "expected a loopback address such as 127.0.0.1:8446: with ws your own web server holds the certificate and passes the path on, and nothing else may reach this port")}
+				}
 				match (&inbound.tls, sealed) {
+					(Some(_), false) if ws => r.error(format!("{at}.tls"), "expected no tls: with ws the web server in front holds the certificate"),
+					(None, false) if ws => {}
 					(None, false) => r.error(format!("{at}.tls"), "expected the certificate files of the listener: vless and trojan are never served in the clear"),
 					(Some(_), true) => r.error(format!("{at}.tls"), "expected no tls: shadowsocks encrypts itself"),
 					_ => {}
@@ -1188,6 +1199,8 @@ impl Config {
 					_ => {}
 				}
 				match (&inbound.decoy, sealed) {
+					(Some(_), false) if ws => r.error(format!("{at}.decoy"), "expected no decoy: with ws the web server in front answers strangers itself"),
+					(None, false) if ws => {}
 					(None, false) => r.error(format!("{at}.decoy"), "expected the origin of the operator's own web server, such as http://127.0.0.1:8080: a connection that is not a user's is sent there, so the listener answers a stranger as a web server would"),
 					(Some(_), true) => r.error(format!("{at}.decoy"), "expected no decoy: shadowsocks answers a stranger with nothing"),
 					_ => {}
@@ -1206,6 +1219,7 @@ impl Config {
 					let at = format!("{at}.clients[{j}]");
 					if !user_names.contains_key(client.user.as_str()) {r.error(format!("{at}.user"), "expected the name of a user, found a name no user has")}
 					if client.flow.is_some() && inbound.protocol != XrayProtocol::Vless {r.error(format!("{at}.flow"), "expected no flow: only a vless client has one")}
+					if client.flow.is_some() && ws {r.error(format!("{at}.flow"), "expected no flow: Vision needs the TLS connection itself, which ends at the web server in front of a ws inbound")}
 					let secret = client.secret.expose();
 					if secret == REDACTED {
 						r.error(format!("{at}.secret"), "expected a secret, found the marker the control API shows in the place of one: write the secret itself");

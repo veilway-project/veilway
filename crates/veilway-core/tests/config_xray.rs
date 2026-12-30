@@ -117,6 +117,23 @@ fn a_self_signed_certificate_and_the_vision_flow_read_and_the_rules_hold() {
 }
 
 #[test]
+fn a_vless_inbound_over_websocket_sits_on_loopback_behind_the_web_server_that_has_the_certificate() {
+	let ws = |doc: &mut Value| doc["xray"]["inbounds"][0] = json!({"tag": "v1", "protocol": "vless", "listen": "127.0.0.1:8444", "ws": {"path": "/a-long-random-path"}, "clients": [{"user": "alice", "secret": UUID}]});
+	let mut doc = node();
+	ws(&mut doc);
+	let report = check(&doc);
+	assert!(report.errors.is_empty(), "{:#?}", report.errors);
+	assert_eq!(serde_json::to_value(Config::parse(doc.to_string().as_bytes()).unwrap()).unwrap()["xray"]["inbounds"][0]["ws"], json!({"path": "/a-long-random-path"}));
+	for listen in ["0.0.0.0:8444", "[::]:8444", "192.0.2.7:8444", "10.0.0.1:8444"] {refused("xray.inbounds[0].listen", |doc| {ws(doc); doc["xray"]["inbounds"][0]["listen"] = json!(listen)})}
+	for path in ["", "/short", "no-slash-at-the-start", "/a-long-path/../up", "/a-long-path?query", "/a long path with spaces"] {refused("xray.inbounds[0].ws.path", |doc| {ws(doc); doc["xray"]["inbounds"][0]["ws"]["path"] = json!(path)})}
+	refused("xray.inbounds[0].tls", |doc| {ws(doc); doc["xray"]["inbounds"][0]["tls"] = json!({"self_signed": true})});
+	refused("xray.inbounds[0].decoy", |doc| {ws(doc); doc["xray"]["inbounds"][0]["decoy"] = json!("http://127.0.0.1:8080")});
+	refused("xray.inbounds[0].clients[0].flow", |doc| {ws(doc); doc["xray"]["inbounds"][0]["clients"][0]["flow"] = json!("xtls-rprx-vision")});
+	refused("xray.inbounds[1].ws", |doc| doc["xray"]["inbounds"][1]["ws"] = json!({"path": "/a-long-random-path"}));
+	refused("xray.inbounds[2].ws", |doc| doc["xray"]["inbounds"][2]["ws"] = json!({"path": "/a-long-random-path"}));
+}
+
+#[test]
 fn a_change_of_the_section_is_a_change() {
 	let (old, new) = (Config::parse(node().to_string().as_bytes()).unwrap(), {
 		let mut doc = node();
